@@ -35,13 +35,12 @@ class VJApp:
     def __init__(self, image_folder):
         pygame.init()
         info = pygame.display.Info()
-        self.screen_w = info.current_w
-        self.screen_h = info.current_h
-        self.screen = pygame.display.set_mode(
-            (self.screen_w, self.screen_h), pygame.FULLSCREEN
-        )
+        self.desktop_w = info.current_w
+        self.desktop_h = info.current_h
+        self.fullscreen = False
+        self.win_w, self.win_h = 1280, 720
+        self._apply_display_mode()
         pygame.display.set_caption("VJ Leap")
-        pygame.mouse.set_visible(False)
 
         self.image_folder = image_folder
         self.images = []
@@ -53,8 +52,8 @@ class VJApp:
         self.target_size = 0.2
         self.scatter = 30.0
 
-        self.pos_x = self.screen_w / 2.0
-        self.pos_y = self.screen_h / 2.0
+        self.pos_x = self.screen_w / 2
+        self.pos_y = self.screen_h / 2
         self.target_x = self.pos_x
         self.target_y = self.pos_y
 
@@ -71,8 +70,30 @@ class VJApp:
         self.clock = pygame.time.Clock()
         self.running = True
 
-        # overlay surface for hand (redrawn each frame, not accumulated)
         self.overlay = pygame.Surface((self.screen_w, self.screen_h), pygame.SRCALPHA)
+
+    def _apply_display_mode(self):
+        if self.fullscreen:
+            self.screen_w = self.desktop_w
+            self.screen_h = self.desktop_h
+            self.screen = pygame.display.set_mode(
+                (self.screen_w, self.screen_h), pygame.FULLSCREEN
+            )
+            pygame.mouse.set_visible(False)
+        else:
+            self.screen_w = self.win_w
+            self.screen_h = self.win_h
+            self.screen = pygame.display.set_mode(
+                (self.screen_w, self.screen_h), pygame.RESIZABLE
+            )
+            pygame.mouse.set_visible(True)
+        self.overlay = pygame.Surface((self.screen_w, self.screen_h), pygame.SRCALPHA)
+
+    def _toggle_fullscreen(self):
+        old = self.screen.copy()
+        self.fullscreen = not self.fullscreen
+        self._apply_display_mode()
+        self.screen.blit(pygame.transform.scale(old, (self.screen_w, self.screen_h)), (0, 0))
 
     def _load_images(self, folder):
         exts = ("*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.webp", "*.tga")
@@ -125,6 +146,13 @@ class VJApp:
                 self._on_key(event.key, event.mod)
             elif event.type == pygame.MOUSEWHEEL:
                 self.target_size = max(0.03, min(1.5, self.target_size + event.y * 0.02))
+            elif event.type == pygame.VIDEORESIZE and not self.fullscreen:
+                old = self.screen.copy()
+                self.win_w, self.win_h = event.w, event.h
+                self.screen_w, self.screen_h = event.w, event.h
+                self.screen = pygame.display.set_mode((event.w, event.h), pygame.RESIZABLE)
+                self.overlay = pygame.Surface((event.w, event.h), pygame.SRCALPHA)
+                self.screen.blit(pygame.transform.scale(old, (event.w, event.h)), (0, 0))
 
     def _on_key(self, key, mod):
         if key == pygame.K_ESCAPE or key == pygame.K_q:
@@ -147,6 +175,8 @@ class VJApp:
             self.show_hud = not self.show_hud
         elif key == pygame.K_d:
             self.show_hand = not self.show_hand
+        elif key == pygame.K_w:
+            self._toggle_fullscreen()
 
     def _open_folder_dialog(self):
         pygame.display.iconify()
@@ -158,10 +188,7 @@ class VJApp:
         if folder and os.path.isdir(folder):
             self.image_folder = folder
             self._load_images(folder)
-        self.screen = pygame.display.set_mode(
-            (self.screen_w, self.screen_h), pygame.FULLSCREEN
-        )
-        pygame.mouse.set_visible(False)
+        self._apply_display_mode()
         self.screen.fill((0, 0, 0))
 
     def _update(self, dt):
@@ -255,7 +282,8 @@ class VJApp:
             f"{os.path.basename(self.image_folder)} ({len(self.images)} imgs)  {fps:.0f}fps"
             f"  Rate:{self.spawn_rate:.0f}/s  Size:{self.base_size:.2f}  Scatter:{self.scatter:.0f}px",
             f"Leap: {self.leap.status}",
-            "ESC:quit F:folder SPACE:clear H:hud D:hand  Up/Down:rate +/-:scatter Wheel:size",
+            f"Mode: {'fullscreen' if self.fullscreen else f'window {self.screen_w}x{self.screen_h}'}",
+            "ESC:quit W:window F:folder SPACE:clear H:hud D:hand  Up/Down:rate +/-:scatter Wheel:size",
         ]
         y = 8
         for line in lines:
