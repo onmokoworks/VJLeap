@@ -8,6 +8,7 @@ import math
 import time
 import tkinter as tk
 from tkinter import filedialog
+import numpy as np
 from leap_native import LeapNativeClient
 
 MAX_TEXTURE_SIZE = 512
@@ -64,6 +65,9 @@ class VJApp:
 
         self.leap = LeapNativeClient()
         self.leap.start()
+
+        self.sharpen_on = False
+        self.sharpen_intensity = 0.3
 
         self.show_hud = True
         self.hud_font = pygame.font.SysFont("Consolas", 16)
@@ -177,6 +181,12 @@ class VJApp:
             self.show_hand = not self.show_hand
         elif key == pygame.K_w:
             self._toggle_fullscreen()
+        elif key == pygame.K_s:
+            self.sharpen_on = not self.sharpen_on
+        elif key == pygame.K_RIGHTBRACKET:
+            self.sharpen_intensity = min(self.sharpen_intensity + 0.05, 1.0)
+        elif key == pygame.K_LEFTBRACKET:
+            self.sharpen_intensity = max(self.sharpen_intensity - 0.05, 0.0)
 
     def _open_folder_dialog(self):
         pygame.display.iconify()
@@ -223,8 +233,22 @@ class VJApp:
         self.pos_y += (self.target_y - self.pos_y) * smooth
         self.base_size += (self.target_size - self.base_size) * smooth
 
+    def _apply_sharpen(self):
+        arr = pygame.surfarray.pixels3d(self.screen).astype(np.float32)
+        center = arr[1:-1, 1:-1]
+        sharpened = (5.0 * center
+                     - arr[:-2, 1:-1]
+                     - arr[2:, 1:-1]
+                     - arr[1:-1, :-2]
+                     - arr[1:-1, 2:])
+        blended = center + (sharpened - center) * self.sharpen_intensity
+        np.clip(blended, 0, 255, out=blended)
+        pygame.surfarray.pixels3d(self.screen)[1:-1, 1:-1] = blended.astype(np.uint8)
+
     def _draw(self, dt):
-        # stamp images onto persistent screen
+        if self.sharpen_on:
+            self._apply_sharpen()
+
         self.spawn_accum += self.spawn_rate * dt
         while self.spawn_accum >= 1.0:
             self.spawn_accum -= 1.0
@@ -281,9 +305,11 @@ class VJApp:
         lines = [
             f"{os.path.basename(self.image_folder)} ({len(self.images)} imgs)  {fps:.0f}fps"
             f"  Rate:{self.spawn_rate:.0f}/s  Size:{self.base_size:.2f}  Scatter:{self.scatter:.0f}px",
+            f"Sharpen: {'ON' if self.sharpen_on else 'off'}  Intensity:{self.sharpen_intensity:.2f}",
             f"Leap: {self.leap.status}",
             f"Mode: {'fullscreen' if self.fullscreen else f'window {self.screen_w}x{self.screen_h}'}",
-            "ESC:quit W:window F:folder SPACE:clear H:hud D:hand  Up/Down:rate +/-:scatter Wheel:size",
+            "ESC:quit W:window F:folder SPACE:clear H:hud D:hand S:sharpen [/]:intensity",
+            "Up/Down:rate +/-:scatter Wheel:size",
         ]
         y = 8
         for line in lines:

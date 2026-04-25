@@ -1,2 +1,2 @@
 pygame>=2.5
-websocket-client>=1.6
+numpy>=1.24
