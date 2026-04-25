@@ -9,12 +9,15 @@ import time
 import tkinter as tk
 from tkinter import filedialog
 from leap_native import LeapNativeClient
+from midi_controller import MidiController
 
 MAX_TEXTURE_SIZE = 512
 
-# Leap coordinate to screen mapping
 LEAP_X_MIN, LEAP_X_MAX = -200.0, 200.0
 LEAP_Y_MIN, LEAP_Y_MAX = 50.0, 400.0
+
+MIDI_PARAMS = ["spawn_rate", "base_size", "scatter", "sharpen_intensity"]
+MIDI_TOGGLES = ["sharpen_on", "show_hand", "clear"]
 
 
 def prescale(surface):
@@ -52,13 +55,14 @@ class VJApp:
         self.base_size = 0.2
         self.target_size = 0.2
         self.scatter = 30.0
+        self.sharpen_on = False
+        self.sharpen_intensity = 0.3
 
-        self.pos_x = self.screen_w / 2.0
-        self.pos_y = self.screen_h / 2.0
+        self.pos_x = self.screen_w / 2
+        self.pos_y = self.screen_h / 2
         self.target_x = self.pos_x
         self.target_y = self.pos_y
 
-        # hand overlay
         self.show_hand = True
         self.palm_screen = (0, 0)
         self.tips_screen = [(0, 0)] * 5
@@ -66,12 +70,17 @@ class VJApp:
         self.leap = LeapNativeClient()
         self.leap.start()
 
+        self.midi = MidiController()
+        self.midi.open()
+
         self.show_hud = True
+        self.show_midi_panel = False
+        self.midi_panel_cursor = 0
         self.hud_font = pygame.font.SysFont("Consolas", 16)
+        self.panel_font = pygame.font.SysFont("Consolas", 18)
         self.clock = pygame.time.Clock()
         self.running = True
 
-        # overlay surface for hand (redrawn each frame, not accumulated)
         self.overlay = pygame.Surface((self.screen_w, self.screen_h), pygame.SRCALPHA)
 
     def _load_images(self, folder):
@@ -107,6 +116,7 @@ class VJApp:
             while self.running:
                 dt = self.clock.tick(60) / 1000.0
                 self._handle_events()
+                self._poll_midi()
                 self._update(dt)
                 self._draw(dt)
         except Exception as e:
@@ -114,6 +124,7 @@ class VJApp:
             import traceback
             traceback.print_exc()
         finally:
+            self.midi.close()
             self.leap.stop()
             pygame.quit()
 
@@ -122,7 +133,10 @@ class VJApp:
             if event.type == pygame.QUIT:
                 self.running = False
             elif event.type == pygame.KEYDOWN:
-                self._on_key(event.key, event.mod)
+                if self.show_midi_panel:
+                    self._on_key_midi_panel(event.key)
+                else:
+                    self._on_key(event.key, event.mod)
             elif event.type == pygame.MOUSEWHEEL:
                 self.target_size = max(0.03, min(1.5, self.target_size + event.y * 0.02))
 
@@ -147,6 +161,49 @@ class VJApp:
             self.show_hud = not self.show_hud
         elif key == pygame.K_d:
             self.show_hand = not self.show_hand
+        elif key == pygame.K_m:
+            self.show_midi_panel = True
+            self.midi_panel_cursor = 0
+
+    def _on_key_midi_panel(self, key):
+        all_params = MIDI_PARAMS + MIDI_TOGGLES
+        if key == pygame.K_ESCAPE or key == pygame.K_m:
+            self.midi.cancel_learn()
+            self.show_midi_panel = False
+        elif key == pygame.K_UP:
+            self.midi_panel_cursor = (self.midi_panel_cursor - 1) % len(all_params)
+        elif key == pygame.K_DOWN:
+            self.midi_panel_cursor = (self.midi_panel_cursor + 1) % len(all_params)
+        elif key == pygame.K_RETURN:
+            param = all_params[self.midi_panel_cursor]
+            self.midi.start_learn(param)
+        elif key == pygame.K_DELETE or key == pygame.K_BACKSPACE:
+            param = all_params[self.midi_panel_cursor]
+            if param in self.midi.mapping:
+                del self.midi.mapping[param]
+                self.midi.save_mapping()
+
+    def _poll_midi(self):
+        if not self.midi.connected:
+            return
+
+        for param, val in self.midi.poll_values().items():
+            if param == "spawn_rate":
+                self.spawn_rate = val
+            elif param == "base_size":
+                self.target_size = val
+            elif param == "scatter":
+                self.scatter = val
+            elif param == "sharpen_intensity":
+                self.sharpen_intensity = val
+
+        for param in self.midi.poll_toggles():
+            if param == "sharpen_on":
+                self.sharpen_on = not self.sharpen_on
+            elif param == "show_hand":
+                self.show_hand = not self.show_hand
+            elif param == "clear":
+                self.screen.fill((0, 0, 0))
 
     def _open_folder_dialog(self):
         pygame.display.iconify()
@@ -175,8 +232,6 @@ class VJApp:
             self.target_x = sx
             self.target_y = sy
 
-            # palm height (py) controls size: higher = bigger
-            # typical range: ~100mm (close to sensor) to ~400mm (far up)
             height_norm = max(0.0, min(1.0, (py - 100.0) / 250.0))
             self.target_size = 0.05 + height_norm * 0.6
 
@@ -197,23 +252,19 @@ class VJApp:
         self.base_size += (self.target_size - self.base_size) * smooth
 
     def _draw(self, dt):
-        # stamp images onto persistent screen
         self.spawn_accum += self.spawn_rate * dt
         while self.spawn_accum >= 1.0:
             self.spawn_accum -= 1.0
             self._stamp_image()
 
-        # hand overlay + HUD on transparent layer (not accumulated)
+        self.overlay.fill((0, 0, 0, 0))
         if self.show_hand and self.leap.has_hand:
-            self.overlay.fill((0, 0, 0, 0))
             self._draw_hand_overlay()
-            if self.show_hud:
-                self._draw_hud_on(self.overlay)
-            self.screen.blit(self.overlay, (0, 0))
-        elif self.show_hud:
-            self.overlay.fill((0, 0, 0, 0))
+        if self.show_hud:
             self._draw_hud_on(self.overlay)
-            self.screen.blit(self.overlay, (0, 0))
+        if self.show_midi_panel:
+            self._draw_midi_panel(self.overlay)
+        self.screen.blit(self.overlay, (0, 0))
 
         pygame.display.flip()
 
@@ -238,30 +289,74 @@ class VJApp:
     def _draw_hand_overlay(self):
         palm = self.palm_screen
         tips = self.tips_screen
-        color = (255, 255, 255, 140)
-        line_color = (255, 255, 255, 80)
-
         for tip in tips:
-            pygame.draw.line(self.overlay, line_color, palm, tip, 2)
-
+            pygame.draw.line(self.overlay, (255, 255, 255, 80), palm, tip, 2)
         pygame.draw.circle(self.overlay, (255, 255, 255, 60), palm, 12)
-
         for tip in tips:
-            pygame.draw.circle(self.overlay, color, tip, 6)
+            pygame.draw.circle(self.overlay, (255, 255, 255, 140), tip, 6)
 
     def _draw_hud_on(self, surface):
         fps = self.clock.get_fps()
         lines = [
             f"{os.path.basename(self.image_folder)} ({len(self.images)} imgs)  {fps:.0f}fps"
             f"  Rate:{self.spawn_rate:.0f}/s  Size:{self.base_size:.2f}  Scatter:{self.scatter:.0f}px",
-            f"Leap: {self.leap.status}",
-            "ESC:quit F:folder SPACE:clear H:hud D:hand  Up/Down:rate +/-:scatter Wheel:size",
+            f"Leap: {self.leap.status}   MIDI: {self.midi.status}",
+            "ESC:quit F:folder SPACE:clear H:hud D:hand M:midi  Up/Down:rate +/-:scatter Wheel:size",
         ]
         y = 8
         for line in lines:
             surf = self.hud_font.render(line, True, (60, 60, 60))
             surface.blit(surf, (10, y))
             y += 20
+
+    def _draw_midi_panel(self, surface):
+        pw, ph = 420, 300
+        px = (self.screen_w - pw) // 2
+        py = (self.screen_h - ph) // 2
+
+        panel = pygame.Surface((pw, ph), pygame.SRCALPHA)
+        panel.fill((20, 20, 20, 220))
+        pygame.draw.rect(panel, (80, 80, 80, 255), (0, 0, pw, ph), 1)
+
+        title = self.panel_font.render("MIDI Mapping  (ESC:close)", True, (200, 200, 200))
+        panel.blit(title, (12, 10))
+
+        sub = self.hud_font.render(f"Port: {self.midi.status}", True, (140, 140, 140))
+        panel.blit(sub, (12, 34))
+
+        all_params = MIDI_PARAMS + MIDI_TOGGLES
+        y = 58
+        for i, param in enumerate(all_params):
+            is_selected = i == self.midi_panel_cursor
+            is_learning = self.midi.learning == param
+
+            cfg = self.midi.mapping.get(param, {})
+            if "cc" in cfg:
+                bind_str = f"CC {cfg['cc']}"
+            elif "note" in cfg:
+                bind_str = f"Note {cfg['note']}"
+            else:
+                bind_str = "---"
+
+            if is_learning:
+                bind_str = ">> move knob/press pad <<"
+                color = (255, 200, 50)
+            elif is_selected:
+                color = (255, 255, 255)
+            else:
+                color = (160, 160, 160)
+
+            if is_selected:
+                pygame.draw.rect(panel, (50, 50, 70, 200), (4, y - 2, pw - 8, 22))
+
+            label = self.hud_font.render(f"{param:22s} {bind_str}", True, color)
+            panel.blit(label, (12, y))
+            y += 24
+
+        hint = self.hud_font.render("Up/Down:select  Enter:learn  Del:unbind", True, (100, 100, 100))
+        panel.blit(hint, (12, ph - 26))
+
+        surface.blit(panel, (px, py))
 
 
 def select_folder():
