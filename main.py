@@ -15,7 +15,7 @@ from midi_controller import MidiController
 MAX_TEXTURE_SIZE = 512
 
 LEAP_X_MIN, LEAP_X_MAX = -200.0, 200.0
-LEAP_Y_MIN, LEAP_Y_MAX = 50.0, 400.0
+LEAP_Z_MIN, LEAP_Z_MAX = -150.0, 150.0
 
 MIDI_PARAMS = ["spawn_rate", "base_size", "scatter", "sharpen_intensity"]
 MIDI_TOGGLES = ["sharpen_on", "show_hand", "clear"]
@@ -29,9 +29,9 @@ def prescale(surface):
     return pygame.transform.smoothscale(surface, (max(int(w * ratio), 1), max(int(h * ratio), 1)))
 
 
-def leap_to_screen(lx, ly, sw, sh):
+def leap_to_screen(lx, lz, sw, sh):
     sx = (lx - LEAP_X_MIN) / (LEAP_X_MAX - LEAP_X_MIN) * sw
-    sy = (1.0 - (ly - LEAP_Y_MIN) / (LEAP_Y_MAX - LEAP_Y_MIN)) * sh
+    sy = (lz - LEAP_Z_MIN) / (LEAP_Z_MAX - LEAP_Z_MIN) * sh
     return sx, sy
 
 
@@ -263,7 +263,7 @@ class VJApp:
             grab = self.leap.get_grab()
             tips_raw = self.leap.get_fingertips()
 
-            sx, sy = leap_to_screen(px, py, self.screen_w, self.screen_h)
+            sx, sy = leap_to_screen(px, pz, self.screen_w, self.screen_h)
             self.target_x = sx
             self.target_y = sy
 
@@ -272,8 +272,8 @@ class VJApp:
 
             self.palm_screen = (int(sx), int(sy))
             self.tips_screen = [
-                (int(leap_to_screen(t[0], t[1], self.screen_w, self.screen_h)[0]),
-                 int(leap_to_screen(t[0], t[1], self.screen_w, self.screen_h)[1]))
+                (int(leap_to_screen(t[0], t[2], self.screen_w, self.screen_h)[0]),
+                 int(leap_to_screen(t[0], t[2], self.screen_w, self.screen_h)[1]))
                 for t in tips_raw
             ]
         else:
